@@ -12,19 +12,20 @@ scope ElapsedTime {
         return 0;
     }
 
-    // A timer declaration is complete on its own:
+    // A timer is declared bare and armed by begin(), which writes every field:
     //
-    //     mut ElapsedTime.Timer elapsed250 <- { dueEvery: 250, tick: millis };
+    //     mut ElapsedTime.Timer elapsed250;
+    //     ElapsedTime.begin(elapsed250, 250, millis);       -- in setup()
     //
     // It is `mut` because every call writes it (ADR-071).
     //
     // A tick that wraps below 2^32 also declares its range, either way:
     //
-    //     mut ElapsedTime.Timer sample <- { dueEvery: 100, tick: timer1Count, tickMaxValue: 65535 };
-    //     mut ElapsedTime.Timer sample <- { dueEvery: 100, tick: timer1Count, tickBitWidth: 16 };
+    //     ElapsedTime.setTickMaxValue(sample, 65535);
+    //     ElapsedTime.setTickBitWidth(sample, 16);
     //
-    // The fields a user writes come first, so the struct reads in the order it
-    // is typed. The rest are internal and zero-fill (C99 6.7.9p21).
+    // The fields the caller chooses come first, so the struct reads in the
+    // order begin() and the setters take them. The rest are internal.
     public struct Timer {
         u32 dueEvery;           // isDue interval; 0 means never due
         tickSource tick;        // the clock
@@ -230,5 +231,41 @@ scope ElapsedTime {
     public void reset(mut Timer timer) {
         u32 now <- timer.tick();
         resetTo(timer, now);
+    }
+
+    // Arm a timer: its interval, its clock, and every internal field.
+    //
+    // ADR-015 has a struct defined whole, so an initializer that names only
+    // dueEvery and tick is E0965, and an initializer that names the internal
+    // fields would make every user write them. begin() writes all eight on
+    // every path, which ADR-015 counts as defining the timer: one call in
+    // setup() makes it readable in loop(). The range resets to a full u32
+    // tick; a narrower one follows with setTickMaxValue or setTickBitWidth.
+    //
+    // Calling it again on a used timer re-arms it from scratch.
+    //
+    // It does not read the clock: the timer still seeds on its first touch,
+    // in sinceNow, so a slow setup() between begin() and the first isDue()
+    // does not count against the first interval.
+    public void begin(mut Timer timer, u32 dueEvery, tickSource tick) {
+        timer.dueEvery <- dueEvery;
+        timer.tick <- tick;
+        timer.tickMaxValue <- 0;
+        timer.tickBitWidth <- 0;
+        timer.total <- 0;
+        timer.lastFiredAt <- 0;
+        timer.startedAtTick <- 0;
+        timer.started <- false;
+    }
+
+    // Declare a tick that wraps after maxValue rather than at u32 max.
+    // The max value wins over a bit width: see tickCeiling.
+    public void setTickMaxValue(mut Timer timer, u32 maxValue) {
+        timer.tickMaxValue <- maxValue;
+    }
+
+    // Declare a tick that is width bits wide; 0, or 32 or more, means 32.
+    public void setTickBitWidth(mut Timer timer, u8 width) {
+        timer.tickBitWidth <- width;
     }
 }

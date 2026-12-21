@@ -2,6 +2,8 @@
 
 #include <ElapsedTime.h>
 
+#include <string.h>
+
 // A clock the tests drive by hand. Every assertion below is exact rather than
 // approximate because time only moves when a test moves it.
 static uint32_t fakeNow = 0;
@@ -12,18 +14,19 @@ extern "C" uint32_t fakeClock(void) { return fakeNow; }
 static uint32_t callCount = 0;
 extern "C" uint32_t countingTick(void) { return callCount; }
 
-// Mirrors how a user declares a timer in C-Next:
+// Mirrors how a user arms a timer in cnx:
 //
-//     ElapsedTime.Timer elapsed250 <- { dueEvery: 250, tick: millis };
+//     mut ElapsedTime.Timer elapsed250;
+//     ElapsedTime.begin(elapsed250, 250, millis);   // in setup()
 //
-// Two fields written and the rest zero-filled -- C99 6.7.9p21 for the
-// designated initializer C-Next emits, `= {}` here. A test never names an
-// internal field, for the same reason a user never does.
+// The struct starts as garbage, not zero, so a test proves begin() writes
+// every field itself. A test never names a field, for the same reason a user
+// never does.
 static ElapsedTime__Timer makeTimer(uint32_t dueEvery = 0,
                                     ElapsedTime__tickSource_fp tick = fakeClock) {
-    ElapsedTime__Timer t = {};
-    t.dueEvery = dueEvery;
-    t.tick = tick;
+    ElapsedTime__Timer t;
+    memset(&t, 0xA5, sizeof t);
+    ElapsedTime__begin(&t, dueEvery, tick);
     return t;
 }
 
@@ -291,17 +294,17 @@ void test_counter_wrap_behaves_like_a_clock_wrap(void) {
 
 // -------------------------------------------- a tick narrower than 32 bits
 //
-// A tick that wraps below 2^32 declares its range beside its clock, either way:
+// A tick that wraps below 2^32 declares its range after begin(), either way:
 //
-//     ElapsedTime.Timer t <- { tick: timer1Count, tickMaxValue: 65535 };
-//     ElapsedTime.Timer t <- { tick: timer1Count, tickBitWidth: 16 };
+//     ElapsedTime.begin(t, 0, timer1Count);
+//     ElapsedTime.setTickMaxValue(t, 65535);   // or setTickBitWidth(t, 16)
 
 // Without the range, the wrap branch counts all the way up to 4294967295
 // before starting over: 65000 to 100 on a 16-bit counter is 636 ticks, and the
 // library reported 4294902396.
 void test_a_16_bit_tick_measures_across_its_own_wrap(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickMaxValue = 65535u;
+    ElapsedTime__setTickMaxValue(&t, 65535u);
     fakeNow = 65000u; ElapsedTime__elapsed(&t);          // seeds
     fakeNow = 100u;
     TEST_ASSERT_EQUAL_UINT64(636u, ElapsedTime__elapsed(&t));
@@ -309,7 +312,7 @@ void test_a_16_bit_tick_measures_across_its_own_wrap(void) {
 
 void test_a_bit_width_declares_the_same_range_as_a_max_value(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickBitWidth = 16;
+    ElapsedTime__setTickBitWidth(&t, 16);
     fakeNow = 65000u; ElapsedTime__elapsed(&t);
     fakeNow = 100u;
     TEST_ASSERT_EQUAL_UINT64(636u, ElapsedTime__elapsed(&t));
@@ -319,7 +322,7 @@ void test_a_bit_width_declares_the_same_range_as_a_max_value(void) {
 // the step from 255 back to 0, and dropping it reports 10.
 void test_an_8_bit_tick_counts_the_step_across_the_wrap(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 250u; ElapsedTime__elapsed(&t);
     fakeNow = 5u;
     TEST_ASSERT_EQUAL_UINT64(11u, ElapsedTime__elapsed(&t));
@@ -329,7 +332,7 @@ void test_an_8_bit_tick_counts_the_step_across_the_wrap(void) {
 // can express, which is why the max value exists alongside the width.
 void test_a_range_that_is_not_a_power_of_two(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickMaxValue = 999u;
+    ElapsedTime__setTickMaxValue(&t, 999u);
     fakeNow = 990u; ElapsedTime__elapsed(&t);
     fakeNow = 5u;
     TEST_ASSERT_EQUAL_UINT64(15u, ElapsedTime__elapsed(&t));
@@ -339,8 +342,8 @@ void test_a_range_that_is_not_a_power_of_two(void) {
 // is the more exact of the two, so it wins. Width 16 would report 64551 here.
 void test_the_max_value_wins_when_both_are_declared(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickMaxValue = 999u;
-    t.tickBitWidth = 16;
+    ElapsedTime__setTickMaxValue(&t, 999u);
+    ElapsedTime__setTickBitWidth(&t, 16);
     fakeNow = 990u; ElapsedTime__elapsed(&t);
     fakeNow = 5u;
     TEST_ASSERT_EQUAL_UINT64(15u, ElapsedTime__elapsed(&t));
@@ -350,9 +353,9 @@ void test_the_max_value_wins_when_both_are_declared(void) {
 // above 32 means the full range too rather than an out-of-range shift.
 void test_a_bit_width_of_32_or_more_is_the_full_u32_range(void) {
     ElapsedTime__Timer exact = makeTimer();
-    exact.tickBitWidth = 32;
+    ElapsedTime__setTickBitWidth(&exact, 32);
     ElapsedTime__Timer wider = makeTimer();
-    wider.tickBitWidth = 40;
+    ElapsedTime__setTickBitWidth(&wider, 40);
     fakeNow = 4294967200u;
     ElapsedTime__elapsed(&exact);
     ElapsedTime__elapsed(&wider);
@@ -366,7 +369,7 @@ void test_a_bit_width_of_32_or_more_is_the_full_u32_range(void) {
 // -- elapsed() would never read past 255.
 void test_elapsed_is_unbounded_on_a_narrow_tick(void) {
     ElapsedTime__Timer t = makeTimer();
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 0; ElapsedTime__elapsed(&t);
     for (int step = 0; step < 10000; step++) {
         fakeNow = (fakeNow + 100u) % 256u;               // polled inside one wrap
@@ -377,7 +380,7 @@ void test_elapsed_is_unbounded_on_a_narrow_tick(void) {
 
 void test_is_due_fires_across_a_narrow_wrap(void) {
     ElapsedTime__Timer t = makeTimer(100);
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 200u; ElapsedTime__isDue(&t);                     // seeds
     // 55 to the top, +1 across it, +43 after = 99 -- one short.
     fakeNow = 43u; TEST_ASSERT_FALSE(ElapsedTime__isDue(&t));
@@ -397,7 +400,7 @@ void test_is_due_fires_across_a_narrow_wrap(void) {
 // documented cadence.
 void test_an_elapsed_read_cannot_swallow_a_due_firing(void) {
     ElapsedTime__Timer t = makeTimer(100);
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 0;   ElapsedTime__isDue(&t);               // seeds
     fakeNow = 120; ElapsedTime__elapsed(&t);
     fakeNow = 128; ElapsedTime__elapsed(&t);             // folds at half range
@@ -417,7 +420,7 @@ void test_an_elapsed_fold_cannot_swallow_a_due_firing_on_a_full_tick(void) {
 // interval on an 8-bit tick fires at 300, 600, ... 99900.
 void test_due_every_beyond_a_narrow_range_fires(void) {
     ElapsedTime__Timer t = makeTimer(300);
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 0; ElapsedTime__isDue(&t);
     uint32_t fired = 0;
     for (uint32_t tick = 10; tick <= 100000; tick += 10) {
@@ -430,7 +433,7 @@ void test_due_every_beyond_a_narrow_range_fires(void) {
 // The review's example: a 1 MHz timer with auto-reload 999 and "every 5 ms".
 void test_due_every_beyond_an_auto_reload_range_fires(void) {
     ElapsedTime__Timer t = makeTimer(5000);
-    t.tickMaxValue = 999u;
+    ElapsedTime__setTickMaxValue(&t, 999u);
     fakeNow = 0; ElapsedTime__isDue(&t);
     uint32_t fired = 0;
     for (uint32_t tick = 100; tick <= 100000; tick += 100) {
@@ -443,7 +446,7 @@ void test_due_every_beyond_an_auto_reload_range_fires(void) {
 // remaining() counts on the same cumulative, so it too sees past the range.
 void test_remaining_counts_down_past_a_narrow_range(void) {
     ElapsedTime__Timer t = makeTimer(300);
-    t.tickBitWidth = 8;
+    ElapsedTime__setTickBitWidth(&t, 8);
     fakeNow = 0; ElapsedTime__isDue(&t);
     for (uint32_t tick = 10; tick <= 290; tick += 10) {
         fakeNow = tick % 256u;
@@ -467,8 +470,44 @@ void test_reset_restarts_the_due_interval(void) {
     fakeNow = 850; TEST_ASSERT_TRUE(ElapsedTime__isDue(&t));
 }
 
+// --------------------------------------------------------------- begin()
+
+// begin() on a timer that has run, fired and declared a narrow range must
+// leave nothing of that behind: a fresh interval from the next touch, a zero
+// cumulative, and the full u32 range again.
+void test_begin_re_arms_a_used_timer_from_scratch(void) {
+    ElapsedTime__Timer t = makeTimer(250);
+    ElapsedTime__setTickBitWidth(&t, 8);
+    fakeNow = 0;   ElapsedTime__isDue(&t);
+    fakeNow = 250; TEST_ASSERT_TRUE(ElapsedTime__isDue(&t));
+
+    ElapsedTime__begin(&t, 100, fakeClock);
+    fakeNow = 1000;
+    TEST_ASSERT_EQUAL_UINT64(0u, ElapsedTime__elapsed(&t));     // seeds here
+    fakeNow = 1099; TEST_ASSERT_FALSE(ElapsedTime__isDue(&t));
+    fakeNow = 1100; TEST_ASSERT_TRUE(ElapsedTime__isDue(&t));
+    // A wrap from 300 back to 5 is 4294967001 ticks on the full u32 range.
+    // An 8-bit range left over from before begin() would read it as 11.
+    ElapsedTime__resetTo(&t, 300u);
+    fakeNow = 5u;
+    TEST_ASSERT_EQUAL_UINT64(4294967001ull, ElapsedTime__elapsed(&t));
+}
+
+// begin() does not read the clock, so a slow setup() between begin() and the
+// first poll does not count against the first interval.
+void test_begin_does_not_start_the_clock(void) {
+    fakeNow = 0;
+    ElapsedTime__Timer t = makeTimer(1000);
+    fakeNow = 5000;                                             // slow setup()
+    TEST_ASSERT_FALSE(ElapsedTime__isDue(&t));                  // seeds at 5000
+    fakeNow = 5999; TEST_ASSERT_FALSE(ElapsedTime__isDue(&t));
+    fakeNow = 6000; TEST_ASSERT_TRUE(ElapsedTime__isDue(&t));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_begin_re_arms_a_used_timer_from_scratch);
+    RUN_TEST(test_begin_does_not_start_the_clock);
     RUN_TEST(test_fresh_timer_against_a_running_clock_reports_no_elapsed_time);
     RUN_TEST(test_fresh_timer_fires_one_full_interval_after_first_touch);
     RUN_TEST(test_elapsed_is_continuous_across_the_safety_fold);
