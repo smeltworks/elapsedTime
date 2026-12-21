@@ -32,12 +32,23 @@ design, so the examples changed rather than cnx:
   with and without it.
 - **ESP32 still needs `CNX_CROSS_COMPILER`** ([cnx#2356](https://github.com/smeltworks/cnx/issues/2356), open).
 
-**Open: STM32 Arduino is E0381.** `isDue` in `loop()` is reported as reading
-`blinkTimer` before `setup()`'s `begin` defines it. AVR, ESP32 and Teensy accept
-the same code. It reproduces with the compile database cut to STM32duino's
-`cores/arduino/main.cpp`, the generated `main.c` and the library; cnx's own
-framework-main fixture passes, even with a `premain` constructor added. The cause
-is not yet found. Its generated C is left at 0.4.0.
+**Open: STM32 Arduino is E0381, blocked on
+[cnx#2769](https://github.com/smeltworks/cnx/issues/2769).** `isDue` in `loop()`
+is reported as reading `blinkTimer` before `setup()`'s `begin` defines it. AVR,
+ESP32 and Teensy accept the same code.
+
+The cause is in cnx's framework reader, not in the example. STM32duino's
+`Arduino.h` brings in two class members named `setup`:
+`PluggableUSBModule::setup(USBSetup& setup)` and `HardwareTimer::setup`. If a C++
+file declares anything else named `setup`, 0.5.0 stops trusting that file's calls
+of `setup`. So it deletes the `setup()` call from the core's `main()`, keeps
+`loop()`, and walks `loop()` as if nothing ran first. But C++ can't resolve an
+unqualified `setup()` in `main()` to a class member, so the call can only mean the
+sketch's `setup()`.
+
+A minimal reproduction needs one extra line in a stub `Arduino.h`. A 0.5.0 build
+that keeps the call transpiles this example with its full compile database. Until
+cnx is fixed, the example's generated C stays at its 0.4.0 output.
 
 **G1 is still silent in the example.** cnx 0.5.0 carries the #1619 fix: a minimal
 repro of `begin(timer, millis)` against an `unsigned long millis(void)` gets E0879
@@ -81,7 +92,7 @@ after another nested those copies to about 300 GB.
 | ESP32 | arduino | `BlinkWithoutDelay` | **FAIL** — G1, G2 | **FAIL** — G1 |
 | ESP32 | espidf | `esp_timer` periodic | **PASS** (G4 friction) | **PASS** |
 | STM32 Nucleo F401RE | stm32cube | CubeMX blink on `HAL_GetTick` | **PASS** (G4 friction) | **PASS** |
-| STM32 Nucleo F401RE | arduino | `BlinkWithoutDelay` | **FAIL** on 0.5.0 — E0381 (open, above) | not attempted |
+| STM32 Nucleo F401RE | arduino | `BlinkWithoutDelay` | **FAIL** on 0.5.0 — E0381, [cnx#2769](https://github.com/smeltworks/cnx/issues/2769) (above) | not attempted |
 | Teensy 4.0 | arduino | `BlinkWithoutDelay` vs `elapsedMillis` | **PASS** | **PASS** |
 
 All eleven builds re-run on 2026-10-25 against C-Next 0.4.0 give the same
