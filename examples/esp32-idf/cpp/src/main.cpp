@@ -8,9 +8,10 @@ static uint32_t microseconds() {
     return static_cast<uint32_t>(esp_timer_get_time());
 }
 
-static ElapsedTime__Timer everySecond = { .dueEvery = 1000000, .tick = microseconds };
+static ElapsedTime__Timer everySecond;
 
 extern "C" void app_main() {
+    ElapsedTime__begin(&everySecond, 1000000, microseconds);
     for (;;) {
         if (ElapsedTime__isDue(&everySecond)) {
             printf("tick, %llu us elapsed\n",

@@ -2,11 +2,12 @@
 #include <Arduino.h>
 #include <ElapsedTime.cnx>
 
-mut ElapsedTime.Timer blinkTimer <- { dueEvery: 1000, tick: millis };
+mut ElapsedTime.Timer blinkTimer;
 
 mut bool ledOn <- false;
 
 void setup() {
+    ElapsedTime.begin(blinkTimer, 1000, millis);
     pinMode(LED_BUILTIN, OUTPUT);
 }
 
@@ -14,6 +15,7 @@ void loop() {
     bool due <- ElapsedTime.isDue(blinkTimer);
     if (due = true) {
         ledOn <- !ledOn;
-        digitalWrite(LED_BUILTIN, ledOn);
+        u8 level <- (ledOn = true) ? HIGH : LOW;
+        digitalWrite(LED_BUILTIN, level);
     }
 }

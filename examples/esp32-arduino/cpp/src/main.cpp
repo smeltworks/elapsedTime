@@ -4,17 +4,18 @@
 
 static const uint8_t LED_PIN = 2;
 
-static ElapsedTime__Timer blinkTimer = { .dueEvery = 1000, .tick = millis };
+static ElapsedTime__Timer blinkTimer;
 
 static bool ledOn = false;
 
 void setup() {
+    ElapsedTime__begin(&blinkTimer, 1000, millis);
     pinMode(LED_PIN, OUTPUT);
 }
 
 void loop() {
     if (ElapsedTime__isDue(&blinkTimer)) {
         ledOn = !ledOn;
-        digitalWrite(LED_PIN, ledOn);
+        digitalWrite(LED_PIN, ledOn ? HIGH : LOW);
     }
 }

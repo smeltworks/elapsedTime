@@ -3,10 +3,11 @@
 #include "stm32f4xx_hal.h"
 #include <ElapsedTime.cnx>
 
-mut ElapsedTime.Timer blinkTimer <- { dueEvery: 500, tick: HAL_GetTick };
+mut ElapsedTime.Timer blinkTimer;
 
 void main() {
     (void) global.HAL_Init();
+    ElapsedTime.begin(blinkTimer, 500, HAL_GetTick);
     forever {
         bool due <- ElapsedTime.isDue(blinkTimer);
         if (due = true) {
