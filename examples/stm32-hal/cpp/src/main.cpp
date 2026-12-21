@@ -6,10 +6,11 @@
 #include "stm32f4xx_hal.h"
 #include <ElapsedTime.h>
 
-static ElapsedTime__Timer blinkTimer = { .dueEvery = 500, .tick = HAL_GetTick };
+static ElapsedTime__Timer blinkTimer;
 
 int main(void) {
     HAL_Init();
+    ElapsedTime__begin(&blinkTimer, 500, HAL_GetTick);
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
     GPIO_InitTypeDef led = {};

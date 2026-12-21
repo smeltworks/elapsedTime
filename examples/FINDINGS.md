@@ -8,6 +8,57 @@ v1.0.0 is cut.
 Toolchain note: the survey (2026-09-20) was built with c-next from `main`,
 because the released 0.3.0 could not transpile the library.
 
+**2026-12-20: migrated to cnx 0.5.0.** 0.5.0 refuses what 0.4.0 let pass, by
+design, so the examples changed rather than cnx:
+
+- **Every struct initializer gives every field** (ADR-015, E0965). A timer is now
+  declared bare and armed with `ElapsedTime.begin(timer, dueEvery, tick)` in
+  `setup()` (`app_main()`, `main()` on the native examples), which writes every
+  field. ADR-015 counts what `setup()` defines as defined in `loop()`. The C++
+  examples call `ElapsedTime__begin` the same way.
+- **A bool is not a number** (ADR-024, E0945). `digitalWrite` takes a `uint8_t`,
+  so the Arduino examples write `(ledOn = true) ? HIGH : LOW`; the C++ examples
+  match it.
+- **The config is `cnx.config.json`.** 0.5.0 ignores `cnext.config.json` without
+  a word, so a stale name silently drops the target and the include paths.
+- **Every example needs its compile database**, Arduino ones included: without
+  one, `<Arduino.h>` is E0972. Run `pio run -t compiledb` first, and again
+  whenever `lib_deps` changes: the ESP32 databases still pointed into the
+  pre-`symlink://` libdeps copy (E0975).
+- **`-nostdlib` is out of the compile command.** cnx runs a database entry only
+  with options it knows are safe (ADR-010, E0974). The STM32 and Teensy
+  frameworks put the link-only `-nostdlib` in `CCFLAGS`, so those three examples
+  set `build_unflags = -nostdlib`. The Teensy firmware image is byte-identical
+  with and without it.
+- **ESP32 still needs `CNX_CROSS_COMPILER`** ([cnx#2356](https://github.com/smeltworks/cnx/issues/2356), open).
+
+**Open: STM32 Arduino is E0381, blocked on
+[cnx#2769](https://github.com/smeltworks/cnx/issues/2769).** `isDue` in `loop()`
+is reported as reading `blinkTimer` before `setup()`'s `begin` defines it. AVR,
+ESP32 and Teensy accept the same code.
+
+The cause is in cnx's framework reader, not in the example. STM32duino's
+`Arduino.h` brings in two class members named `setup`:
+`PluggableUSBModule::setup(USBSetup& setup)` and `HardwareTimer::setup`. If a C++
+file declares anything else named `setup`, 0.5.0 stops trusting that file's calls
+of `setup`. So it deletes the `setup()` call from the core's `main()`, keeps
+`loop()`, and walks `loop()` as if nothing ran first. But C++ can't resolve an
+unqualified `setup()` in `main()` to a class member, so the call can only mean the
+sketch's `setup()`.
+
+A minimal reproduction needs one extra line in a stub `Arduino.h`. The fix is
+[cnx#2770](https://github.com/smeltworks/cnx/pull/2770), not yet released. Built
+from that branch, cnx transpiles this example with its full 232-entry compile
+database. The output has the same `begin()` program as the other cores. The other
+five examples' exits, diagnostics and output bytes are the same as 0.5.0's. Until
+a cnx release carries the fix, the example's generated C stays at its 0.4.0
+output.
+
+**G1 is still silent in the example.** cnx 0.5.0 carries the #1619 fix: a minimal
+repro of `begin(timer, millis)` against an `unsigned long millis(void)` gets E0879
+on `esp32`. The ESP32 Arduino example still transpiles with no diagnostic, and
+xtensa gcc 8.4 then warns `incompatible pointer type`. Not yet investigated.
+
 **2026-10-25: migrated to C-Next 0.4.0.** Each example's timer and `ledOn`
 globals are now `mut`, and `LED_PIN` lost its `const` (E0900, E0898). Every
 `.cnx` example transpiles on the released `cnext` 0.4.0 and the generated C is
@@ -45,7 +96,7 @@ after another nested those copies to about 300 GB.
 | ESP32 | arduino | `BlinkWithoutDelay` | **FAIL** — G1, G2 | **FAIL** — G1 |
 | ESP32 | espidf | `esp_timer` periodic | **PASS** (G4 friction) | **PASS** |
 | STM32 Nucleo F401RE | stm32cube | CubeMX blink on `HAL_GetTick` | **PASS** (G4 friction) | **PASS** |
-| STM32 Nucleo F401RE | arduino | `BlinkWithoutDelay` | **PASS** | not attempted |
+| STM32 Nucleo F401RE | arduino | `BlinkWithoutDelay` | **FAIL** on 0.5.0 — E0381, [cnx#2769](https://github.com/smeltworks/cnx/issues/2769) (above); fixed in [cnx#2770](https://github.com/smeltworks/cnx/pull/2770), unreleased | not attempted |
 | Teensy 4.0 | arduino | `BlinkWithoutDelay` vs `elapsedMillis` | **PASS** | **PASS** |
 
 All eleven builds re-run on 2026-10-25 against C-Next 0.4.0 give the same
@@ -53,7 +104,14 @@ verdicts. ESP32 Arduino still fails as G1 and G2 record: in C++ with the
 `invalid conversion` error, and in C-Next with the `-Wincompatible-pointer-types`
 warning followed by `undefined reference to 'setup()'`.
 
-On AVR and Teensy, both variants are the same size to the byte — AVR 42 B RAM /
+**2026-12-20, cnx 0.5.0:** the ten other builds give the same verdicts. ESP32
+Arduino fails as before (G1 in both, G2 in cnx). STM32 Arduino is not built:
+it does not transpile. Sizes with `begin`: AVR 42 B RAM in both, flash 2030 B
+(cnx) and 2000 B (C++); Teensy code 8548 B in both, variables 3488 B (cnx) and
+3520 B (C++); ESP-IDF flash 180989 B (cnx) and 180953 B (C++). The two variants
+no longer match to the byte. The cause has not been looked into.
+
+On AVR and Teensy (0.4.0), both variants were the same size to the byte — AVR 42 B RAM /
 1882 B flash, Teensy 8420 B code (0.4.0, 2026-10-25). The survey measured AVR
 30 B / 1072 B and Teensy 8116 B. The growth is #10's larger `Timer` (the tick's
 range fields and a `u64` firing mark), and it lands equally in both languages.

@@ -14,9 +14,10 @@ u32 microseconds() {
     return now[0, 32];
 }
 
-mut ElapsedTime.Timer everySecond <- { dueEvery: 1000000, tick: microseconds };
+mut ElapsedTime.Timer everySecond;
 
 void app_main() {
+    ElapsedTime.begin(everySecond, 1000000, microseconds);
     forever {
         bool due <- ElapsedTime.isDue(everySecond);
         if (due = true) {
