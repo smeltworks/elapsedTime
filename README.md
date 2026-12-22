@@ -1,8 +1,8 @@
 # elapsedTime
 
-Portable, tick-agnostic elapsed-time timers for [C-Next](https://github.com/smeltworks/cnx) — the ergonomics behind Teensy's `elapsedMillis`, for **any MCU**, **any tick source**, and with **no 49.7-day ceiling**.
+Portable, tick-agnostic elapsed-time timers for [cnx](https://github.com/smeltworks/cnx) — the ergonomics behind Teensy's `elapsedMillis`, for **any MCU**, **any tick source**, and with **no 49.7-day ceiling**.
 
-> **Status: implemented, 36/36 tests passing.** Requires C-Next 0.4.0 or
+> **Status: implemented, 36/36 tests passing.** Requires cnx 0.4.0 or
 > later — see [Requirements](#requirements).
 
 ## Why
@@ -25,6 +25,8 @@ Three things stop it going further, and this library fixes all three.
 
 ## Usage
 
+**cnx**
+
 ```cnx
 mut ElapsedTime.Timer elapsed250 <- { dueEvery: 250, tick: millis };
 
@@ -36,11 +38,43 @@ void loop() {
 }
 ```
 
+(Two lines rather than one because cnx forbids a function call inside an `if` condition — MISRA C:2012 Rule 13.5, `E0702`. And `mut` because every call writes the timer: cnx makes a binding read-only unless it is declared `mut` — ADR-071, `E0900`.)
+
+**C++**
+
+```cpp
+#include <Arduino.h>
+#include <ElapsedTime.h>
+
+ElapsedTime__Timer elapsed250 = { .dueEvery = 250, .tick = millis };
+
+void loop() {
+    if (ElapsedTime__isDue(&elapsed250)) {
+        fireThe250msThings();
+    }
+}
+```
+
+**C**
+
+```c
+#include <Arduino.h>
+#include <ElapsedTime.h>
+
+ElapsedTime__Timer elapsed250 = { .dueEvery = 250, .tick = millis };
+
+void loop(void) {
+    if (ElapsedTime__isDue(&elapsed250)) {
+        fireThe250msThings();
+    }
+}
+```
+
+C and C++ include the same generated header, `ElapsedTime.h`, which declares everything inside `extern "C"` for C++. A scope member is named `ElapsedTime__member` (ADR-063), and a timer is passed by address. The designated initializer is standard C99; in C++ it is standard from C++20, and g++ accepts it in earlier `gnu++` modes as an extension. Either way the fields left out are zero-initialized, though g++'s `-Wextra` names each one (`-Wmissing-field-initializers`).
+
 That declaration is the whole setup. There is no constructor, no `setup()` step and no periodic service call — **if a user can forget it, the library does not need it.**
 
 `isDue` is the whole pattern in one call: it reports whether the interval has elapsed and advances the timer if it has, so there is no reset to forget, and the interval lives with the timer rather than being repeated at every call site.
-
-(Two lines rather than one because C-Next forbids a function call inside an `if` condition — MISRA C:2012 Rule 13.5, `E0702`. And `mut` because every call writes the timer: C-Next makes a binding read-only unless it is declared `mut` — ADR-071, `E0900`.)
 
 Uptime past 49.7 days needs no extra call — folding is internal and automatic, as long as the timer is read at least once per half range of its tick (see [Constraints](#constraints)):
 
@@ -131,16 +165,16 @@ Only the first fields are ever written at a call site — `dueEvery` and `tick`,
 
 **Elapsed time is computed, never stored.** Every read derives `tick() - startedAtTick` afresh, so a timer cannot go stale and needs no per-loop update step.
 
-**A timer seeds itself on first touch.** C-Next has no constructors (ADR-005) and a global's initializer must be a compile-time constant, so a timer cannot capture `millis()` where it is declared. A timer left at `startedAtTick: 0` while the clock already reads 40,000 would fire immediately and report 40 seconds that never elapsed. The internal `started` flag is false until the first call, which seeds the origin from the clock and reports not-yet; the first firing lands one full interval later. Seeding lives in one private function, so `isDue` and `elapsed` cannot disagree about what a fresh timer means.
+**A timer seeds itself on first touch.** cnx has no constructors (ADR-005) and a global's initializer must be a compile-time constant, so a timer cannot capture `millis()` where it is declared. A timer left at `startedAtTick: 0` while the clock already reads 40,000 would fire immediately and report 40 seconds that never elapsed. The internal `started` flag is false until the first call, which seeds the origin from the clock and reports not-yet; the first firing lands one full interval later. Seeding lives in one private function, so `isDue` and `elapsed` cannot disagree about what a fresh timer means.
 
-**Wrap handling is one visible branch**, not a property of the arithmetic. Every tick wraps — a `u32` one at 49.7 days of milliseconds or 71.6 minutes of microseconds, a narrower one far sooner. Teensy's version stays correct across that only because C's unsigned subtraction wraps; C-Next defaults to clamp arithmetic, which saturates instead and would stall every timer for a full wrap period. So it is explicit, and it counts up to the tick's own ceiling — `4294967295` unless the timer declares a narrower range:
+**Wrap handling is one visible branch**, not a property of the arithmetic. Every tick wraps — a `u32` one at 49.7 days of milliseconds or 71.6 minutes of microseconds, a narrower one far sooner. Teensy's version stays correct across that only because C's unsigned subtraction wraps; cnx defaults to clamp arithmetic, which saturates instead and would stall every timer for a full wrap period. So it is explicit, and it counts up to the tick's own ceiling — `4294967295` unless the timer declares a narrower range:
 
 ```cnx
 if (now >= startedAtTick) { return now - startedAtTick; }
 return (ceiling - startedAtTick) + now + 1;
 ```
 
-That expression cannot overflow: the second branch runs only when `now < startedAtTick`, so its result is at most `ceiling` exactly. The `+ 1` is the step from the ceiling back to 0: `250` to `5` on an 8-bit tick is 11 ticks, not 10. C-Next still wraps the arithmetic in its saturating `cnx_clamp_*` helpers. By that bound they never fire, and they stay anyway: if the branch is ever wrong, or a tick reads above the range it declared, a reading that saturates fails safer than one that wraps.
+That expression cannot overflow: the second branch runs only when `now < startedAtTick`, so its result is at most `ceiling` exactly. The `+ 1` is the step from the ceiling back to 0: `250` to `5` on an 8-bit tick is 11 ticks, not 10. cnx still wraps the arithmetic in its saturating `cnx_clamp_*` helpers. By that bound they never fire, and they stay anyway: if the branch is ever wrong, or a tick reads above the range it declared, a reading that saturates fails safer than one that wraps.
 
 **`isDue` advances before the handler runs, and that ordering is the design.** It reads the clock once, and if the interval has elapsed it records the firing *before* returning `true` — so the caller's handler executes on already-advanced state and its duration cannot push the next firing:
 
@@ -185,20 +219,20 @@ The one limit is half the tick's range: 2^31 on a full `u32` tick, which is 24.8
 
 ## Requirements
 
-**C-Next [0.4.0](https://github.com/smeltworks/cnx/releases/tag/v0.4.0) or later.** No earlier release can transpile this library:
+**cnx [0.4.0](https://github.com/smeltworks/cnx/releases/tag/v0.4.0) or later.** No earlier release can transpile this library:
 
-- `0.3.0` lacks [c-next#1207](https://github.com/smeltworks/cnx/pull/1207): a function-as-type field in a scope-nested struct emitted no function-pointer typedef, so the generated C did not compile. It also emits a raw name that is not a type where `Timer` names `tickSource` bare from inside the same scope; the header must emit `ElapsedTime__tickSource_fp`. That fix was opened as [c-next#1281](https://github.com/smeltworks/cnx/pull/1281), closed unmerged after being blocked on [#1285](https://github.com/smeltworks/cnx/issues/1285), and reached `main` through that refactor instead.
-- `0.3.1` rejects every parenthesized comparison in a condition with E0701 ([c-next#1195](https://github.com/smeltworks/cnx/issues/1195)), and `tickCeiling` writes `if ((width = 0) || (width >= 32))`. It also leaves the `u64` fold `total +<- since` unclamped, where `0.4.0` emits `cnx_clamp_add_u64`.
+- `0.3.0` lacks [cnx#1207](https://github.com/smeltworks/cnx/pull/1207): a function-as-type field in a scope-nested struct emitted no function-pointer typedef, so the generated C did not compile. It also emits a raw name that is not a type where `Timer` names `tickSource` bare from inside the same scope; the header must emit `ElapsedTime__tickSource_fp`. That fix was opened as [cnx#1281](https://github.com/smeltworks/cnx/pull/1281), closed unmerged after being blocked on [#1285](https://github.com/smeltworks/cnx/issues/1285), and reached `main` through that refactor instead.
+- `0.3.1` rejects every parenthesized comparison in a condition with E0701 ([cnx#1195](https://github.com/smeltworks/cnx/issues/1195)), and `tickCeiling` writes `if ((width = 0) || (width >= 32))`. It also leaves the `u64` fold `total +<- since` unclamped, where `0.4.0` emits `cnx_clamp_add_u64`.
 - Both predate `mut` ([ADR-071](https://github.com/smeltworks/cnx/blob/main/docs/decisions/adr-071-read-only-by-default.md)), which `0.4.0` added and requires on every binding that is written — here, the timer parameter of every function that writes it or passes it on.
 
-The committed `.c`/`.h` were generated by C-Next `0.4.0`, and regenerating reproduces them byte for byte. A read-only binding is now emitted with C's `const`. In the header that only adds `const` to the by-value `u32` parameters of `hasElapsed` and `resetTo`, which is not part of a C function's type (C11 6.7.6.3p15), so existing callers and the ABI are unchanged.
+The committed `.c`/`.h` were generated by cnx `0.4.0`, and regenerating reproduces them byte for byte. A read-only binding is now emitted with C's `const`. In the header that only adds `const` to the by-value `u32` parameters of `hasElapsed` and `resetTo`, which is not part of a C function's type (C11 6.7.6.3p15), so existing callers and the ABI are unchanged.
 
-**One set of generated files serves every target.** ADR-049 has every program name exactly one target, so `cnext.config.json` names `host`, which matches the native test suite. Here the choice changes nothing: generating for each of the 13 targets C-Next knows (`host`, AVR, ESP32, Cortex-M0 through M7, STM32F4, Teensy 4.x) gives a byte-identical `.c` and `.h`, because the library uses nothing target-specific. If that changes — an `atomic` tick, say — the output will differ per target, and the library will ship one set per target.
+**One set of generated files serves every target.** ADR-049 has every program name exactly one target, so `cnext.config.json` names `host`, which matches the native test suite. Here the choice changes nothing: generating for each of the 13 targets cnx knows (`host`, AVR, ESP32, Cortex-M0 through M7, STM32F4, Teensy 4.x) gives a byte-identical `.c` and `.h`, because the library uses nothing target-specific. If that changes — an `atomic` tick, say — the output will differ per target, and the library will ship one set per target.
 
 Two further defects found while designing this shaped the API rather than blocking it:
 
-- [c-next#1202](https://github.com/smeltworks/cnx/issues/1202) — a global's initialiser must be a compile-time constant, so a timer cannot capture its clock where it is declared. This is why a timer seeds itself on first touch rather than through a builder.
-- [c-next#1215](https://github.com/smeltworks/cnx/issues/1215) — a callback-typed *scope member* without an explicit initialiser is rejected as uninitialised. Not hit here: the clock is a struct field, not a scope member.
+- [cnx#1202](https://github.com/smeltworks/cnx/issues/1202) — a global's initialiser must be a compile-time constant, so a timer cannot capture its clock where it is declared. This is why a timer seeds itself on first touch rather than through a builder.
+- [cnx#1215](https://github.com/smeltworks/cnx/issues/1215) — a callback-typed *scope member* without an explicit initialiser is rejected as uninitialised. Not hit here: the clock is a struct field, not a scope member.
 
 ## Testing
 
